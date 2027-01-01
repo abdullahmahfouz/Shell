@@ -1,31 +1,10 @@
-using System;
-using System.Runtime.CompilerServices;
+using System.Collections.Generic;
 
-/// <summary>Represents a parsed shell command with arguments and I/O redirection</summary>
-public class Command
-{
-    public string Name { get; }
-    public string[] Args { get; }
-    public string? OutputFile { get; }  // stdout redirection target
-    public string? ErrorFile { get; }   // stderr redirection target
-    public string? RawInput { get; }
-    /// <summary>True for >> (append), false for > (truncate)</summary>
-    public bool AppendOutput { get; }
+/// <summary>A command as typed, before ~ and variables are expanded</summary>
+public record ParsedCommand(List<Word> Words, List<ParsedRedirection> Redirections);
 
-    /// <summary>Initializes a new Command with parsed arguments and redirection info</summary>
-    public Command(
-        string name,
-        string[] args,
-        string? outputFile,
-        string? errorFile,
-        string? rawInput,
-        bool appendOutput = false)
-    {
-        Name = name;
-        Args = args;
-        OutputFile = outputFile;
-        ErrorFile = errorFile;
-        RawInput = rawInput;
-        AppendOutput = appendOutput;
-    }
-}
+/// <summary>A command that is ready to run</summary>
+/// <param name="Name">The command name, or empty when the line only has redirections</param>
+/// <param name="Args">The arguments, without the command name</param>
+/// <param name="Redirections">Redirections in the order they were typed; the last one per stream wins</param>
+public record Command(string Name, string[] Args, List<Redirection> Redirections);

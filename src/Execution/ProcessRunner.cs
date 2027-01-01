@@ -11,6 +11,10 @@ public class ProcessRunner
     /// <returns>The full path to the executable if found, otherwise null</returns>
     public static string? FindInPath(string command)
     {
+        // A name with a slash is a path, not something to search for
+        if (command.Contains('/'))
+            return File.Exists(command) && IsExecutable(command) ? command : null;
+
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
         if (pathEnv == null)
             return null;
@@ -54,113 +58,71 @@ public class ProcessRunner
 
     //------------------------------------------------------------------------------------------------------
 
-    /// <summary>Runs an external program through /bin/sh with proper argv[0] handling</summary>
-    /// <remarks>Uses exec -a to set argv[0] to the command name instead of the full path</remarks>
-    /// <param name="path">The full path to the executable</param>
-    /// <param name="commandName">The command name to use as argv[0]</param>
-    /// <param name="args">Arguments to pass to the program</param>
-    /// <param name="outputFile">Optional file to redirect stdout to</param>
-    /// <param name="errorFile">Optional file to redirect stderr to</param>
-    /// <param name="appendOutput">If true, append to output files instead of truncating</param>
-    public static void RunExternalProgram(
-        string path,
-        string commandName,
-        string[] args,
-        string? outputFile = null,
-        string? errorFile = null,
-        bool appendOutput = false)
+    /// <summary>Checks if a command has to be started as a separate program</summary>
+    /// <param name="command">The command to check</param>
+    /// <returns>True if it is not a builtin and the program exists</returns>
+    public static bool IsExternal(Command command)
     {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "/bin/sh",
-            UseShellExecute = false
-        };
-
-        // Escape single quotes in command name, path, and args
-        // Replace ' with '\'' to properly escape within single-quoted strings
-        var escapedCommandName = commandName.Replace("'", "'\\''");
-        var escapedPath = path.Replace("'", "'\\''");
-        var escapedArgs = args.Select(a => $"'{a.Replace("'", "'\\''")}'");
-        
-        // Build command using exec -a to set argv[0]
-        var commandLine = $"exec -a '{escapedCommandName}' '{escapedPath}' {string.Join(" ", escapedArgs)}";
-
-        // Add stdout redirection if specified
-        if (outputFile != null)
-        {
-            string redirectOp = appendOutput ? ">>" : ">";
-            commandLine += $" {redirectOp} '{outputFile}'";
-        }
-        
-        // Add stderr redirection if specified
-        if (errorFile != null)
-        {
-            string redirectOp = appendOutput ? "2>>" : "2>";
-            commandLine += $" {redirectOp} '{errorFile}'";
-        }
-
-        // Pass the command line to shell
-        startInfo.ArgumentList.Add("-c");
-        startInfo.ArgumentList.Add(commandLine);
-
-        try
-        {
-            using (Process? process = Process.Start(startInfo))
-            {
-                process?.WaitForExit();
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error running external program: {ex.Message}");
-        }
+        return !Builtins.IsBuiltin(command.Name) && FindInPath(command.Name) != null;
     }
 
     //------------------------------------------------------------------------------------------------------
 
-    /// <summary>Alternative method using .NET's built-in redirection</summary>
-    /// <param name="fileName">The executable to run</param>
-    /// <param name="args">Arguments to pass</param>
-    /// <param name="outputFile">Optional file to write stdout to</param>
-    /// <param name="errorFile">Optional file to write stderr to</param>
-    /// <returns>The exit code of the process</returns>
-    public static int RunExternal(
-        string fileName,
-        string[] args,
-        string? outputFile,
-        string? errorFile)
+    /// <summary>Runs an external program and waits for it to finish</summary>
+    /// <param name="command">The command to run</param>
+    /// <returns>The exit status of the program</returns>
+    public static int Run(Command command)
     {
-        var psi = new ProcessStartInfo
+        using var process = Start(command);
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    /// <summary>Starts an external program through /bin/sh, which opens the redirected files</summary>
+    /// <remarks>
+    /// The program must see the name the user typed as argv[0], not the full path, and .NET cannot
+    /// set argv[0] directly. "exec -a" can, but dash (/bin/sh on Debian and Ubuntu) lacks it. Plain
+    /// "exec name" works in every POSIX shell: it searches PATH and passes the name on unchanged.
+    /// The name and arguments are passed as "$@", so the shell never interprets them.
+    /// </remarks>
+    /// <param name="command">The command to start</param>
+    /// <param name="pipeInput">True to write to the program through StandardInput</param>
+    /// <param name="pipeOutput">True to read from the program through StandardOutput</param>
+    public static Process Start(Command command, bool pipeInput = false, bool pipeOutput = false)
+    {
+        var startInfo = new ProcessStartInfo
         {
-            FileName = fileName,
-            RedirectStandardOutput = outputFile != null,
-            RedirectStandardError = errorFile != null,
-            RedirectStandardInput = false,
-            UseShellExecute = false
+            FileName = "/bin/sh",
+            UseShellExecute = false,
+            RedirectStandardInput = pipeInput,
+            RedirectStandardOutput = pipeOutput
         };
-        
-        foreach (var a in args)
-            psi.ArgumentList.Add(a);
 
-        using var proc = Process.Start(psi);
-        if (proc == null)
-            return 1;
+        var script = "exec \"$@\"" + string.Concat(command.Redirections.Select(ToShellSyntax));
 
-        // Handle stdout redirection
-        if (outputFile != null)
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add(script);
+        startInfo.ArgumentList.Add("shell");  // $0, used in the error when a redirected file cannot be opened
+        startInfo.ArgumentList.Add(command.Name);
+        foreach (var arg in command.Args)
+            startInfo.ArgumentList.Add(arg);
+
+        BrokenPipe.StopIgnoring();
+        return Process.Start(startInfo)!;
+    }
+
+    /// <summary>Writes a redirection in sh syntax, with the file name safely quoted</summary>
+    private static string ToShellSyntax(Redirection redirection)
+    {
+        var op = redirection.Mode switch
         {
-            var stdout = proc.StandardOutput.ReadToEndAsync();
-            File.WriteAllText(outputFile, stdout.Result);
-        }
+            RedirectionMode.Read => "<",
+            RedirectionMode.Append => ">>",
+            _ => ">"
+        };
 
-        // Handle stderr redirection
-        if (errorFile != null)
-        {
-            var stderr = proc.StandardError.ReadToEndAsync();
-            File.WriteAllText(errorFile, stderr.Result);
-        }
-
-        proc.WaitForExit();
-        return proc.ExitCode;
+        // Inside single quotes only ' itself is special: close, add an escaped one, reopen
+        var path = redirection.Path.Replace("'", "'\\''");
+        return $" {redirection.Stream}{op} '{path}'";
     }
 }

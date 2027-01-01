@@ -6,53 +6,33 @@ public class Navigation
 {
     /// <summary>Changes the current working directory</summary>
     /// <param name="args">Directory path to change to, or empty for home directory</param>
-    public static void ChangeDir(string[] args)
+    /// <returns>0 if the directory changed, otherwise 1</returns>
+    public static int ChangeDir(string[] args)
     {
-        var homeDir = Environment.GetEnvironmentVariable("HOME");
-
         // No arguments: go to home directory
-        if (args.Length == 0)
+        var path = args.Length == 0 ? Environment.GetEnvironmentVariable("HOME") : args[0];
+        if (path == null)
         {
-            if (homeDir != null)
-            {
-                Directory.SetCurrentDirectory(homeDir);
-            }
-            else
-            {
-                Console.WriteLine("cd: HOME not set");
-            }
-            return;
-        }
-
-        var path = args[0];
-
-        // Handle ~ expansion
-        if (path == "~")
-        {
-            if (homeDir != null)
-            {
-                path = homeDir;
-            }
-            else
-            {
-                Console.WriteLine("cd: HOME not set");
-                return;
-            }
+            Console.Error.WriteLine("cd: HOME not set");
+            return 1;
         }
 
         // Change directory with error handling
         try
         {
-            Directory.SetCurrentDirectory(path);
+            SetCurrentDirectory(path);
+            return 0;
         }
         catch (DirectoryNotFoundException)
         {
-            Console.WriteLine($"cd: {path}: No such file or directory");
+            Console.Error.WriteLine($"cd: {path}: No such file or directory");
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"cd: {path}: {ex.Message}");
+            Console.Error.WriteLine($"cd: {path}: {ex.Message}");
         }
+
+        return 1;
     }
 
     //------------------------------------------------------------------------------------------------------
@@ -60,4 +40,12 @@ public class Navigation
     /// <summary>Returns the current working directory</summary>
     /// <returns>The absolute path of the current directory</returns>
     public static string GetCurrentDirectory() => Directory.GetCurrentDirectory();
+
+    /// <summary>Changes the current directory and keeps $PWD in step with it</summary>
+    /// <param name="path">The directory to change to</param>
+    public static void SetCurrentDirectory(string path)
+    {
+        Directory.SetCurrentDirectory(path);
+        Environment.SetEnvironmentVariable("PWD", GetCurrentDirectory());
+    }
 }

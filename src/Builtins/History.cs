@@ -7,6 +7,42 @@ public static class History
     private static readonly List<string> commandHistory = new List<string>();
     private static int lastSavedIndex = 0;  // Track what's already been saved
 
+    /// <summary>Runs the history command</summary>
+    /// <param name="args">A number of entries to show, or -r, -w or -a and a file</param>
+    /// <returns>The exit status</returns>
+    public static int Handle(string[] args)
+    {
+        try
+        {
+            if (args.Length >= 2 && args[0] == "-r")
+            {
+                ReadFromFile(args[1]);
+            }
+            else if (args.Length >= 2 && args[0] == "-w")
+            {
+                WriteToFile(args[1]);
+            }
+            else if (args.Length >= 2 && args[0] == "-a")
+            {
+                AppendToFile(args[1]);
+            }
+            else if (args.Length > 0 && int.TryParse(args[0], out int limit))
+            {
+                Print(limit);
+            }
+            else
+            {
+                Print();
+            }
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Console.Error.WriteLine($"history: {ex.Message}");
+            return 1;
+        }
+    }
+
     public static void Add(string command)
     {
         if (!string.IsNullOrWhiteSpace(command))
