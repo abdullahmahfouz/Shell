@@ -112,3 +112,6 @@ tests/
 
 - C# / .NET 9.0
 
+## License
+
+[MIT](LICENSE)
