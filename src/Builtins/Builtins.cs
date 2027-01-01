@@ -17,24 +17,62 @@ public static class Builtins
 
     //------------------------------------------------------------------------------------------------------
 
-    /// <summary>Identifies if a command is builtin or external</summary>
-    /// <param name="input">The type command input</param>
-    public static void HandleType(string input)
+    /// <summary>Executes a builtin command</summary>
+    /// <param name="command">The command to execute</param>
+    /// <returns>The exit status: 0 for success, 127 if there is no such command</returns>
+    public static int Execute(Command command)
     {
-        var split = input.Split(' ', 2);
-        if (split.Length < 2)
+        switch (command.Name)
         {
-            Console.WriteLine("type: missing operand");
-            return;
+            case "":
+                return 0;  // Only redirections, as in "> file"
+
+            case "exit":
+                return HandleExit(command.Args);
+
+            case "echo":
+                HandleEcho(string.Join(" ", command.Args));
+                return 0;
+
+            case "type":
+                return HandleType(command.Args);
+
+            case "pwd":
+                HandlePwd();
+                return 0;
+
+            case "cd":
+                return Navigation.ChangeDir(command.Args);
+
+            case "history":
+                return History.Handle(command.Args);
+
+            default:
+                Console.Error.WriteLine($"{command.Name}: command not found");
+                return 127;
+        }
+    }
+
+    //------------------------------------------------------------------------------------------------------
+
+    /// <summary>Identifies if a command is builtin or external</summary>
+    /// <param name="args">The command name to look up</param>
+    /// <returns>0 if the command exists, otherwise 1</returns>
+    public static int HandleType(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("type: missing operand");
+            return 1;
         }
 
-        var command = split[1];
+        var command = string.Join(" ", args);
 
         // Check if it's a builtin command
         if (BuiltinCommands.Contains(command))
         {
             Console.WriteLine($"{command} is a shell builtin");
-            return;
+            return 0;
         }
 
         // Search PATH for external command
@@ -42,11 +80,11 @@ public static class Builtins
         if (foundPath != null)
         {
             Console.WriteLine($"{command} is {foundPath}");
+            return 0;
         }
-        else
-        {
-            Console.WriteLine($"{command}: not found");
-        }
+
+        Console.WriteLine($"{command}: not found");
+        return 1;
     }
 
     //------------------------------------------------------------------------------------------------------
@@ -61,61 +99,34 @@ public static class Builtins
 
     //------------------------------------------------------------------------------------------------------
 
-    /// <summary>Concatenates and displays file contents</summary>
-    /// <param name="args">File paths to concatenate, or empty to read stdin</param>
-    public static void HandleCat(string[] args)
+    /// <summary>Prints the current working directory</summary>
+    public static void HandlePwd()
     {
-        // Read from stdin if no files provided
-        if (args.Length == 0)
-        {
-            string? line;
-            while ((line = Console.ReadLine()) != null)
-            {
-                Console.WriteLine(line);
-            }
-            return;
-        }
-
-        // Read and print each file
-        foreach (var filePath in args)
-        {
-            try
-            {
-                var content = File.ReadAllText(filePath);
-                Console.Write(content);
-            }
-            catch (FileNotFoundException)
-            {
-                Console.Error.WriteLine($"cat: {filePath}: No such file or directory");
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"cat: {filePath}: {ex.Message}");
-            }
-        }
+        Console.WriteLine(Navigation.GetCurrentDirectory());
     }
 
     //------------------------------------------------------------------------------------------------------
 
-    /// <summary>Prints the current working directory</summary>
-    /// <param name="outputFile">Optional file to write output to</param>
-    public static void HandlePwd(string? outputFile)
+    /// <summary>Asks the shell to exit, with the given status or that of the last command</summary>
+    /// <param name="args">The optional exit status</param>
+    /// <returns>The exit status</returns>
+    public static int HandleExit(string[] args)
     {
-        var currentDir = Navigation.GetCurrentDirectory();
-
-        if (outputFile == null)
+        if (args.Length > 1 && long.TryParse(args[0], out _))
         {
-            Console.WriteLine(currentDir);
-            return;
+            Console.Error.WriteLine("exit: too many arguments");
+            return 1;
         }
 
-        try
-        {
-            File.WriteAllText(outputFile, currentDir + Environment.NewLine);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"pwd: {outputFile}: {ex.Message}");
-        }
+        ShellState.ExitRequested = true;
+
+        if (args.Length == 0)
+            return ShellState.LastExitStatus;
+
+        if (long.TryParse(args[0], out var status))
+            return (int)(status & 0xFF);  // Exit statuses are a single byte
+
+        Console.Error.WriteLine($"exit: {args[0]}: numeric argument required");
+        return 2;
     }
 }

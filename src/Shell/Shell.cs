@@ -5,10 +5,10 @@ using System.Collections.Generic;
 /// <summary>Main shell REPL (Read-Eval-Print Loop)</summary>
 class Program
 {
-    private static string historyFile;
+    private static string? historyFile;
 
     /// <summary>Entry point for the shell application</summary>
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
         // Get history file path
         historyFile = GetHistoryFilePath();
@@ -19,32 +19,23 @@ class Program
             History.ReadFromFile(historyFile);
         }
 
-        while (true)
+        while (!ShellState.ExitRequested)
         {
             // Display prompt
             Console.Write("$ ");
           
             // Read user input
             var input = AutoCompletion.ReadInput();
-            if (input != null)
-            {
-                // Add command to history
-                History.Add(input);
 
-                // Check for exit command
-                if (input.Trim() == "exit" || input.Trim().StartsWith("exit "))
-                {
-                    // Save history before exiting
-                    SaveHistoryOnExit();
-                    
-                    // Process the exit command (will call Environment.Exit)
-                    ProcessCommands.ProcessCommand(input);
-                }
+            // Add command to history
+            History.Add(input);
 
-                // Process the command
-                ProcessCommands.ProcessCommand(input);
-            }
+            // Process the command
+            ProcessCommands.ProcessCommand(input);
         }
+
+        SaveHistoryOnExit();
+        return ShellState.LastExitStatus;
     }
 
     /// <summary>Saves history to file before exiting</summary>
@@ -57,7 +48,7 @@ class Program
     }
 
     /// <summary>Gets the history file path from environment or default</summary>
-    private static string GetHistoryFilePath()
+    private static string? GetHistoryFilePath()
     {
         // Check HISTFILE environment variable first
         var histFile = Environment.GetEnvironmentVariable("HISTFILE");
